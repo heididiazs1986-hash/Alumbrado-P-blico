@@ -38,7 +38,7 @@ jobs:
           mkdir -p www
           cp -r index.html manifest.json sw.js app-icon.svg app-config.js ap-extended.css ap-extended.js ui-refinement.css ui-refinement.js assets www/
           npm init -y >/dev/null
-          npm i @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/assets
+          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/assets
           cat > capacitor.config.json <<JSON
           {
             "appId": "com.heididiaz.apinventory",
