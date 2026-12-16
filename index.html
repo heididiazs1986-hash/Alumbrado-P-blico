@@ -1318,8 +1318,15 @@ function compactIconPlacement(s,ll,index,structures){
   const start=axis-span/2,angle=n===1?axis:start+(span/(n-1))*index;
   return {sector:((Math.round(angle/22.5)%16)+16)%16,radius:n>6&&index%2===0?30:22};
 }
-function buildDailyKmz(date,structures,luminaires){
+async function kmzShrinkPhoto(dataURL,maxW=800,q=.65){return new Promise(res=>{const img=new Image();img.onload=()=>{try{let w=img.width,h=img.height;if(w>maxW){h=Math.round(h*maxW/w);w=maxW}const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);res(dataUrlBytes(c.toDataURL('image/jpeg',q)))}catch(e){res(dataUrlBytes(dataURL))}};img.onerror=()=>res(dataUrlBytes(dataURL));img.src=dataURL})}
+async function kmzPhotoHtml(key,photos,files){let html='';const list=(photos||[]).slice(0,2);for(let i=0;i<list.length;i++){const b=await kmzShrinkPhoto(list[i].dataURL);if(!b.length)continue;const name=`fotos/${key}_${i+1}.jpg`;files.push({name,data:b});html+=`<br><img src="${name}" width="300">`}return html}
+function kmzNetworkEdges(group){const pts=group.filter(s=>Number.isFinite(Number(s.lat))&&Number.isFinite(Number(s.lon)));if(pts.length<2)return[];const root=pts.find(s=>upper(s.class)==='CD')||pts[0],inT=new Set([root.id]),best=new Map(),edges=[];for(const p of pts){if(p.id!==root.id)best.set(p.id,{from:root,d:metersBetween(root,p)})}while(inT.size<pts.length){let pick=null,pd=Infinity;for(const p of pts){if(inT.has(p.id))continue;const b=best.get(p.id);if(b.d<pd){pd=b.d;pick=p}}if(!pick)break;edges.push({a:best.get(pick.id).from,b:pick,m:pd});inT.add(pick.id);for(const p of pts){if(inT.has(p.id))continue;const d=metersBetween(pick,p);if(d<best.get(p.id).d)best.set(p.id,{from:pick,d})}}return edges}
+async function buildDailyKmz(date,structures,luminaires){
  const valid=structures.filter(s=>Number.isFinite(Number(s.lat))&&Number.isFinite(Number(s.lon))&&String(s.lat)!==''&&String(s.lon)!=='');
+ const photoFiles=[],photoHtml=new Map();
+ for(const s of valid)photoHtml.set('S'+s.id,await kmzPhotoHtml('E_'+safeFilePart(s.id),s.photos,photoFiles));
+ for(const l of luminaires){const st=valid.find(x=>x.id===l.structureId);photoHtml.set('L'+l.id,await kmzPhotoHtml('L_'+safeFilePart(l.id),(l.photos&&l.photos.length)?l.photos:(st?.photos||[]),photoFiles))}
+ const netStyles='<Style id="linea"><LineStyle><color>ff0066ff</color><width>2.5</width></LineStyle></Style><Style id="distancia"><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>ffffffff</color><scale>0.85</scale></LabelStyle></Style>';
  const linkedStyles=Object.keys(KMZ_ASSOCIATED_LUM_ICONS).map(id=>`<Style id="${id}"><IconStyle><scale>1.25</scale><Icon><href>icons/${id}.png</href></Icon><hotSpot x="80" y="80" xunits="pixels" yunits="pixels"/></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>`).join('');
  const cdGroups=new Map();
  for(const s of valid){
@@ -1337,15 +1344,17 @@ function buildDailyKmz(date,structures,luminaires){
     const pt=compactIconPlacement(s,ll,i,valid),icon=`lum_${pt.radius}_${pt.sector}`;
     const noLabel=isNoLabel(l.serial);if(noLabel)unlabeledCount++;
     const name=resolvedLumLabel(l,unlabeledCount||i+1);
-    return `<Placemark><name>${xml(s.node+' · '+name)}</name><styleUrl>#${icon}</styleUrl><description><![CDATA[${lumPopup(l,s,unlabeledCount-1)}]]></description><Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`;
+    return `<Placemark><name>${xml(s.node+' · '+name)}</name><styleUrl>#${icon}</styleUrl><description><![CDATA[${lumPopup(l,s,unlabeledCount-1)}${photoHtml.get('L'+l.id)||''}]]></description><Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`;
    }).join('');
-   const nodeMark=`<Placemark><name>${xml(s.node+' · '+type)}</name><styleUrl>#${style}</styleUrl><description><![CDATA[${structurePopup(s,ll)}]]></description><Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`;
+   const nodeMark=`<Placemark><name>${xml(s.node+' · '+type)}</name><styleUrl>#${style}</styleUrl><description><![CDATA[${structurePopup(s,ll)}${photoHtml.get('S'+s.id)||''}]]></description><Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`;
    structureFolders.push(`<Folder><name>${xml('ESTRUCTURA '+s.node+' · '+type+' · '+ll.length+' LUMINARIAS')}</name>${marks}${nodeMark}</Folder>`);
   }
-  cdFolders.push(`<Folder><name>${xml('CD '+cd)}</name>${structureFolders.join('')}</Folder>`);
+  const edges=kmzNetworkEdges(group),total=edges.reduce((n,e)=>n+e.m,0),fmtM=m=>m.toFixed(1).replace('.',',')+' m';
+  const netFolder=edges.length?`<Folder><name>${xml('RED AP · '+Math.round(total).toLocaleString('es-CO')+' m en total')}</name>${edges.map(e=>{const mid={lat:(Number(e.a.lat)+Number(e.b.lat))/2,lon:(Number(e.a.lon)+Number(e.b.lon))/2};return `<Placemark><name>${xml(e.a.node+' → '+e.b.node+' · '+fmtM(e.m))}</name><styleUrl>#linea</styleUrl><LineString><tessellate>1</tessellate><coordinates>${e.a.lon},${e.a.lat},0 ${e.b.lon},${e.b.lat},0</coordinates></LineString></Placemark><Placemark><name>${xml(fmtM(e.m))}</name><styleUrl>#distancia</styleUrl><Point><coordinates>${mid.lon},${mid.lat},0</coordinates></Point></Placemark>`}).join('')}</Folder>`:'';
+  cdFolders.push(`<Folder><name>${xml('CD '+cd)}</name>${structureFolders.join('')}${netFolder}</Folder>`);
  }
- const kml=`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>AP INVENTORY · JORNADA ${xml(date)}</name><description>${xml('Jornada de trabajo AP Inventory. Iconos: CD naranja, nodo MT azul oscuro, nodo BT azul claro y luminarias amarillas individuales. Los elementos se agrupan por CD.')}</description>${kmlIconStyle('cd','icons/cd.png',1.15)}${kmlIconStyle('mt','icons/mt.png',1)}${kmlIconStyle('bt','icons/bt.png',1)}${linkedStyles}${cdFolders.join('')}</Document></kml>`;
- const output=[{name:'doc.kml',data:kml},...['cd','mt','bt'].map(k=>({name:`icons/${k}.png`,data:base64Bytes(KMZ_ICON_BASE64[k])})),...Object.entries(KMZ_ASSOCIATED_LUM_ICONS).map(([k,v])=>({name:`icons/${k}.png`,data:base64Bytes(v)}))];
+ const kml=`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>AP INVENTORY · JORNADA ${xml(date)}</name><description>${xml('Jornada de trabajo AP Inventory. Iconos: CD naranja, nodo MT azul oscuro, nodo BT azul claro y luminarias amarillas individuales. La línea RED AP une cada estructura con la más cercana de su CD y muestra la distancia en línea recta. Los elementos se agrupan por CD.')}</description>${kmlIconStyle('cd','icons/cd.png',1.15)}${kmlIconStyle('mt','icons/mt.png',1)}${kmlIconStyle('bt','icons/bt.png',1)}${linkedStyles}${netStyles}${cdFolders.join('')}</Document></kml>`;
+ const output=[{name:'doc.kml',data:kml},...['cd','mt','bt'].map(k=>({name:`icons/${k}.png`,data:base64Bytes(KMZ_ICON_BASE64[k])})),...Object.entries(KMZ_ASSOCIATED_LUM_ICONS).map(([k,v])=>({name:`icons/${k}.png`,data:base64Bytes(v)})),...photoFiles];
  const pkg=zipStore(output);
  return pkg.slice(0,pkg.size,'application/vnd.google-earth.kmz');
 }
@@ -1356,7 +1365,8 @@ async function exportDailyKmz(date=selectedWorkDate()){
  const structureIds=new Set(structures.map(s=>s.id));
  const luminaires=ctx.luminaires.filter(l=>structureIds.has(l.structureId));
  const withoutCdGps=[...new Set(structures.map(s=>upper(s.cd)).filter(Boolean))].filter(cd=>!structures.some(s=>upper(s.cd)===cd&&upper(s.class)==='CD'));
- const blob=buildDailyKmz(date,structures,luminaires);
+ toast('Generando KMZ con fotos…');
+ const blob=await buildDailyKmz(date,structures,luminaires);
  download(`KMZ_AP_${id.first}_${id.last}_${date}.kmz`,blob,'application/vnd.google-earth.kmz');
  const cdCount=new Set(structures.map(s=>upper(s.cd)).filter(Boolean)).size;
  toast(withoutCdGps.length?`KMZ del día generado · ${cdCount} CD · falta GPS del CD en ${withoutCdGps.join(', ')}`:`KMZ del día generado · ${cdCount} CD`);
