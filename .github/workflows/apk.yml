@@ -1,0 +1,90 @@
+name: Generar APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión de la APK (ej. 0.8.44)"
+        required: true
+        default: "0.8.44"
+  push:
+    tags:
+      - "apk-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      APK_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Preparar proyecto Capacitor
+        run: |
+          VER="${APK_VERSION#apk-v}"
+          echo "APK_VER=$VER" >> "$GITHUB_ENV"
+          mkdir -p www
+          cp -r index.html manifest.json sw.js app-icon.svg app-config.js ap-extended.css ap-extended.js ui-refinement.css ui-refinement.js assets www/
+          npm init -y >/dev/null
+          npm i @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/assets
+          cat > capacitor.config.json <<JSON
+          {
+            "appId": "com.heididiaz.apinventory",
+            "appName": "AP Inventory",
+            "webDir": "www",
+            "android": { "allowMixedContent": false }
+          }
+          JSON
+          npx cap add android
+          npx capacitor-assets generate --android --assetPath resources
+          npx cap sync android
+
+      - name: Permisos (cámara, GPS y almacenamiento)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          p="android/app/src/main/AndroidManifest.xml"
+          s=open(p,encoding="utf-8").read()
+          perms=["android.permission.CAMERA","android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.RECORD_AUDIO","android.permission.MODIFY_AUDIO_SETTINGS"]
+          add="".join(f'    <uses-permission android:name="{x}" />\n' for x in perms if x not in s)
+          s=s.replace("</manifest>",add+"</manifest>")
+          open(p,"w",encoding="utf-8").write(s)
+          PY
+
+      - name: Versión de la app
+        run: |
+          CODE=$(date +%s)
+          sed -i "s/versionCode 1/versionCode $((CODE/60))/; s/versionName \"1.0\"/versionName \"$APK_VER\"/" android/app/build.gradle
+
+      - name: Compilar APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Renombrar APK
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "AP-Inventory-${APK_VER}.apk"
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v${{ env.APK_VER }}
+          name: AP Inventory ${{ env.APK_VER }}
+          body: APK de AP Inventory (alumbrado público). Descarga el archivo .apk, ábrelo en el celular y permite instalar apps de origen desconocido.
+          files: AP-Inventory-${{ env.APK_VER }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AP-Inventory-${{ env.APK_VER }}
+          path: AP-Inventory-${{ env.APK_VER }}.apk
