@@ -1240,7 +1240,19 @@ async function makeSummary(orderId){const o=await get('orders',orderId),st=await
 async function renderSummary(orderId){activeOrderId=orderId;const o=await get('orders',orderId),st=await orderStats(orderId),ss=st.structures,ll=st.luminaires,photos=ss.reduce((n,s)=>n+(s.photos?.length||0),0)+ll.reduce((n,l)=>n+(l.photos?.length||0),0),geo=ss.filter(s=>s.lat&&s.lon).length,pct=ss.length?Math.round(geo/ss.length*100):0,done=ll.length>=MAX_LUMINAIRES_PER_ORDER;$('summaryStatus').innerHTML=`<div class="notice ${done?'green':'amber'}"><b>${done?'Inventario completo':'Inventario en avance'} · ${esc(o.order)}</b><br>${ll.length}/${MAX_LUMINAIRES_PER_ORDER} luminarias · ${ss.length} estructuras</div>`;$('summaryKpis').innerHTML=`<div class="kpi"><div class="ico">⚡</div><div><div class="n">${ss.length}</div><div class="l">Estructuras</div></div></div><div class="kpi green"><div class="ico">💡</div><div><div class="n">${ll.length}</div><div class="l">Luminarias</div></div></div><div class="kpi"><div class="ico">📷</div><div><div class="n">${photos}</div><div class="l">Fotografías</div></div></div><div class="kpi"><div class="ico">⌖</div><div><div class="n">${pct}%</div><div class="l">Georreferenciadas</div></div></div>`;$('summaryText').textContent=await makeSummary(orderId)}
 $('backFromSummary').onclick=async()=>{if(activeStructureId){await renderStructureDetail();show('detail')}else show('orders')};$('btnCopySummary').onclick=async()=>{await navigator.clipboard.writeText($('summaryText').textContent);toast('Resumen copiado')};
 
-function download(name,data,type='application/octet-stream'){const blob=data instanceof Blob?data:new Blob([data],{type});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
+function blobBase64(blob){return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>fail(r.error);r.readAsDataURL(blob)})}
+/* APK (Capacitor/WebView Android): los enlaces blob con "download" no hacen nada. Se guarda en Documentos/AP_Inventory y se abre el menú Compartir/Guardar. */
+async function nativeSave(name,blob){
+  const P=window.Capacitor?.Plugins||{},FS=P.Filesystem,SH=P.Share;let data,saved=false,uri='';
+  try{data=await blobBase64(blob)}catch(e){toast('No se pudo preparar el archivo: '+(e.message||e));return}
+  try{await FS.writeFile({path:`AP_Inventory/${name}`,data,directory:'DOCUMENTS',recursive:true});saved=true}catch(e){console.warn('Documentos',e)}
+  if(SH?.share){
+    try{const r=await FS.writeFile({path:`AP_Inventory_${name}`,data,directory:'CACHE'});uri=r.uri}catch(e){console.warn('Caché',e)}
+    if(uri){try{await SH.share({title:name,files:[uri],dialogTitle:'Guardar o enviar '+name});if(saved)toast(`${name} guardado en Documentos/AP_Inventory`);return}catch(e){if(e?.name==='AbortError'||/cancel/i.test(e?.message||'')){if(saved)toast(`${name} guardado en Documentos/AP_Inventory`);return}console.warn('Compartir',e)}}
+  }
+  toast(saved?`${name} guardado en Documentos/AP_Inventory`:`No se pudo guardar ${name}. Revisa el permiso de almacenamiento.`)
+}
+function download(name,data,type='application/octet-stream'){const blob=data instanceof Blob?data:new Blob([data],{type});if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor?.Plugins?.Filesystem){nativeSave(name,blob);return}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
 function csvEscape(v){const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
 function encodeUtf8(s){return new TextEncoder().encode(s)}
 const CRC_TABLE=(()=>{let t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -1383,8 +1395,8 @@ async function writeOrUpdateDailyTxt(d){
   // Android nativo: usar la carpeta de Documentos, sobrescribiendo el mismo archivo.
   const nativeFiles=window.Capacitor?.Plugins?.Filesystem;
   if(nativeFiles?.writeFile){
-    await nativeFiles.writeFile({path:`AP_Inventory/${d.name}`,data:bytesBase64(new TextEncoder().encode(d.text)),directory:'DOCUMENTS',recursive:true});
-    return {replaced:true,detail:'Archivo diario reemplazado en Documentos/AP_Inventory'};
+    try{await nativeFiles.writeFile({path:`AP_Inventory/${d.name}`,data:bytesBase64(new TextEncoder().encode(d.text)),directory:'DOCUMENTS',recursive:true});
+    return {replaced:true,detail:'Archivo diario reemplazado en Documentos/AP_Inventory'};}catch(e){console.warn(e);await nativeSave(d.name,new Blob([d.text],{type:'text/plain;charset=utf-8'}));return {replaced:false,detail:'Archivo diario listo'}}
   }
   // Web de escritorio: conservar el permiso sobre el archivo elegido si el navegador lo admite.
   if(window.showSaveFilePicker){

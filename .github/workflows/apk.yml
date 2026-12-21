@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versión de la APK (ej. 0.8.44)"
+        description: "Versión de la APK (ej. 0.8.47)"
         required: true
-        default: "0.8.44"
+        default: "0.8.47"
   push:
     tags:
       - "apk-v*"
@@ -38,7 +38,7 @@ jobs:
           mkdir -p www
           cp -r index.html manifest.json sw.js app-icon.svg app-config.js ap-extended.css ap-extended.js ui-refinement.css ui-refinement.js assets www/
           npm init -y >/dev/null
-          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/assets
+          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7 @capacitor/assets
           cat > capacitor.config.json <<JSON
           {
             "appId": "com.heididiaz.apinventory",
@@ -57,7 +57,7 @@ jobs:
           python3 - <<'PY'
           p="android/app/src/main/AndroidManifest.xml"
           s=open(p,encoding="utf-8").read()
-          perms=["android.permission.CAMERA","android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.RECORD_AUDIO","android.permission.MODIFY_AUDIO_SETTINGS"]
+          perms=["android.permission.CAMERA","android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.RECORD_AUDIO","android.permission.MODIFY_AUDIO_SETTINGS","android.permission.WRITE_EXTERNAL_STORAGE","android.permission.READ_EXTERNAL_STORAGE"]
           add="".join(f'    <uses-permission android:name="{x}" />\n' for x in perms if x not in s)
           s=s.replace("</manifest>",add+"</manifest>")
           open(p,"w",encoding="utf-8").write(s)
