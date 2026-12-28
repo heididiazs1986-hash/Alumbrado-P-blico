@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versión de la APK (ej. 0.9.1)"
+        description: "Versión de la APK (ej. 0.9.2)"
         required: true
-        default: "0.9.1"
+        default: "0.9.2"
   push:
     tags:
       - "apk-v*"
